@@ -1,0 +1,81 @@
+# ==========================
+# Go
+# ==========================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+
+# ==========================
+# Pulumi
+# ==========================
+# Pulumi state files (when using local backend)
+.pulumi/
+
+# Pulumi stack export files
+*.stack.json
+
+# ==========================
+# IDE / Editor
+# ==========================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ==========================
+# OS Generated Files
+# ==========================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+
+# ==========================
+# Kubernetes
+# ==========================
+# Generated kubeconfig files
+kubeconfig*
+*.kubeconfig
+
+# Helm charts (if pulled locally)
+charts/
+
+# ==========================
+# TLS / Certificates
+# ==========================
+*.pem
+*.key
+*.crt
+*.csr
+tls/
+
+# ==========================
+# Environment & Secrets
+# ==========================
+.env
+.env.*
+*.env
+secrets/
+credentials/
+
+# ==========================
+# Logs
+# ==========================
+*.log
+logs/
+
+# ==========================
+# Temporary Files
+# ==========================
+tmp/
+temp/
