@@ -1,0 +1,6 @@
+encryptionsalt: v1:IrsuxbXt0yo=:v1:OewP93n0uMNQQY28:b24xks2Brhjl07Y8tGb+RujCK/uXVw==
+config:
+  keycloak-k8s:namespace: keycloak
+  keycloak-k8s:keycloakVersion: "23.0"
+  keycloak-k8s:adminUsername: admin
+  keycloak-k8s:adminPassword: admin123

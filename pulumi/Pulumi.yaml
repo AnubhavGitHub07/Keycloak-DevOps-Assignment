@@ -1,0 +1,7 @@
+name: keycloak-k8s
+description: Keycloak deployment on Kubernetes
+runtime: go
+config:
+  pulumi:tags:
+    value:
+      pulumi:template: kubernetes-go
