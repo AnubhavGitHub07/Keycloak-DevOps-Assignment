@@ -7,6 +7,7 @@ import (
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
 	metav1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/meta/v1"
 	networkingv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/networking/v1"
+	"github.com/pulumi/pulumi-tls/sdk/v5/go/tls"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi/config"
 )
@@ -45,8 +46,113 @@ func main() {
 			return err
 		}
 
+		// Create ResourceQuota for the namespace
+		_, err = corev1.NewResourceQuota(ctx, "keycloak-quota", &corev1.ResourceQuotaArgs{
+			Metadata: &metav1.ObjectMetaArgs{
+				Namespace: ns.Metadata.Name(),
+			},
+			Spec: &corev1.ResourceQuotaSpecArgs{
+				Hard: pulumi.StringMap{
+					"requests.cpu":    pulumi.String("1"),
+					"requests.memory": pulumi.String("2Gi"),
+					"limits.cpu":      pulumi.String("2"),
+					"limits.memory":   pulumi.String("4Gi"),
+					"pods":            pulumi.String("5"),
+				},
+			},
+		})
+		if err != nil {
+			return err
+		}
+
+		// Generate TLS Certificate for HTTPS
+		privateKey, err := tls.NewPrivateKey(ctx, "keycloak-private-key", &tls.PrivateKeyArgs{
+			Algorithm: pulumi.String("RSA"),
+			RsaBits:   pulumi.Int(2048),
+		})
+		if err != nil {
+			return err
+		}
+
+		cert, err := tls.NewSelfSignedCert(ctx, "keycloak-cert", &tls.SelfSignedCertArgs{
+			PrivateKeyPem: privateKey.PrivateKeyPem,
+			Subject: &tls.SelfSignedCertSubjectArgs{
+				CommonName: pulumi.String("keycloak.local"),
+			},
+			ValidityPeriodHours: pulumi.Int(8760), // 1 year
+			AllowedUses: pulumi.StringArray{
+				pulumi.String("key_encipherment"),
+				pulumi.String("digital_signature"),
+				pulumi.String("server_auth"),
+			},
+			DnsNames: pulumi.StringArray{
+				pulumi.String("keycloak.local"),
+			},
+		})
+		if err != nil {
+			return err
+		}
+
+		// Create TLS Secret
+		tlsSecret, err := corev1.NewSecret(ctx, "keycloak-tls-secret", &corev1.SecretArgs{
+			Metadata: &metav1.ObjectMetaArgs{
+				Name:      pulumi.String("keycloak-tls-secret"),
+				Namespace: ns.Metadata.Name(),
+			},
+			Type: pulumi.String("kubernetes.io/tls"),
+			StringData: pulumi.StringMap{
+				"tls.key": privateKey.PrivateKeyPem,
+				"tls.crt": cert.CertPem,
+			},
+		})
+		if err != nil {
+			return err
+		}
+
+		// Create NetworkPolicy to restrict traffic
+		_, err = networkingv1.NewNetworkPolicy(ctx, "keycloak-network-policy", &networkingv1.NetworkPolicyArgs{
+			Metadata: &metav1.ObjectMetaArgs{
+				Namespace: ns.Metadata.Name(),
+			},
+			Spec: &networkingv1.NetworkPolicySpecArgs{
+				PodSelector: &metav1.LabelSelectorArgs{
+					MatchLabels: pulumi.StringMap{"app": pulumi.String("keycloak")},
+				},
+				PolicyTypes: pulumi.StringArray{
+					pulumi.String("Ingress"),
+				},
+				Ingress: networkingv1.NetworkPolicyIngressRuleArray{
+					&networkingv1.NetworkPolicyIngressRuleArgs{
+						From: networkingv1.NetworkPolicyPeerArray{
+							&networkingv1.NetworkPolicyPeerArgs{
+								NamespaceSelector: &metav1.LabelSelectorArgs{
+									MatchLabels: pulumi.StringMap{"kubernetes.io/metadata.name": pulumi.String("kube-system")},
+								},
+								PodSelector: &metav1.LabelSelectorArgs{
+									MatchLabels: pulumi.StringMap{"app.kubernetes.io/name": pulumi.String("traefik")},
+								},
+							},
+						},
+						Ports: networkingv1.NetworkPolicyPortArray{
+							&networkingv1.NetworkPolicyPortArgs{
+								Protocol: pulumi.String("TCP"),
+								Port:     pulumi.Int(8080),
+							},
+							&networkingv1.NetworkPolicyPortArgs{
+								Protocol: pulumi.String("TCP"),
+								Port:     pulumi.Int(8443),
+							},
+						},
+					},
+				},
+			},
+		})
+		if err != nil {
+			return err
+		}
+
 		// Create Secret for admin credentials
-		secret, err := corev1.NewSecret(ctx, "keycloak-admin-secret", &corev1.SecretArgs{
+		adminSecret, err := corev1.NewSecret(ctx, "keycloak-admin-secret", &corev1.SecretArgs{
 			Metadata: &metav1.ObjectMetaArgs{
 				Name:      pulumi.String("keycloak-admin-secret"),
 				Namespace: ns.Metadata.Name(),
@@ -63,7 +169,8 @@ func main() {
 
 		// Create Keycloak Deployment
 		appLabels := pulumi.StringMap{
-			"app": pulumi.String("keycloak"),
+			"app":     pulumi.String("keycloak"),
+			"version": pulumi.String("hardened-v2"),
 		}
 
 		deployment, err := appsv1.NewDeployment(ctx, "keycloak-deployment", &appsv1.DeploymentArgs{
@@ -94,7 +201,7 @@ func main() {
 										Name: pulumi.String("KEYCLOAK_ADMIN"),
 										ValueFrom: &corev1.EnvVarSourceArgs{
 											SecretKeyRef: &corev1.SecretKeySelectorArgs{
-												Name: secret.Metadata.Name(),
+												Name: adminSecret.Metadata.Name(),
 												Key:  pulumi.String("username"),
 											},
 										},
@@ -103,7 +210,7 @@ func main() {
 										Name: pulumi.String("KEYCLOAK_ADMIN_PASSWORD"),
 										ValueFrom: &corev1.EnvVarSourceArgs{
 											SecretKeyRef: &corev1.SecretKeySelectorArgs{
-												Name: secret.Metadata.Name(),
+												Name: adminSecret.Metadata.Name(),
 												Key:  pulumi.String("password"),
 											},
 										},
@@ -217,6 +324,12 @@ func main() {
 			},
 			Spec: &networkingv1.IngressSpecArgs{
 				IngressClassName: pulumi.String("traefik"),
+				Tls: networkingv1.IngressTLSArray{
+					&networkingv1.IngressTLSArgs{
+						Hosts:      pulumi.StringArray{pulumi.String("keycloak.local")},
+						SecretName: tlsSecret.Metadata.Name().Elem(),
+					},
+				},
 				Rules: networkingv1.IngressRuleArray{
 					&networkingv1.IngressRuleArgs{
 						Host: pulumi.String("keycloak.local"),
